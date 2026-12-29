@@ -71,6 +71,8 @@ jobs:
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.3.1"
 
       - name: Prepare signing keystores
         id: signing
@@ -86,6 +88,9 @@ jobs:
           if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
             tr -d '\r\n ' < debug.keystore.base64 | base64 --decode > debug.keystore
             echo "Restored debug.keystore from debug.keystore.base64"
+          elif [ ! -f debug.keystore ]; then
+            echo "::warning::debug.keystore.base64 not found; generating temporary debug keystore."
+            keytool -genkeypair -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US" >/dev/null 2>&1
           fi
 
           HAS_RELEASE_SECRETS="false"
@@ -144,8 +149,19 @@ jobs:
           echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
           echo "Resolved release tag: ${TAG}"
 
-      - name: Make Gradle wrapper executable
-        run: chmod +x gradlew
+      - name: Resolve Gradle command
+        id: gradle_cmd
+        run: |
+          set -euo pipefail
+          if [ -f gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
+            chmod +x gradlew
+            echo "cmd=./gradlew" >> "${GITHUB_OUTPUT}"
+            echo "Using repository Gradle wrapper (./gradlew)"
+          else
+            echo "cmd=gradle" >> "${GITHUB_OUTPUT}"
+            echo "gradlew not found; using Gradle from setup-gradle (gradle)"
+            gradle --version
+          fi
 
       - name: Build signed Release APK
         if: steps.signing.outputs.mode == 'release'
@@ -153,11 +169,11 @@ jobs:
           KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: ./gradlew :app:assembleRelease --no-daemon --stacktrace
+        run: ${{ steps.gradle_cmd.outputs.cmd }} :app:assembleRelease --no-daemon --stacktrace
 
       - name: Build Debug APK
         if: steps.signing.outputs.mode == 'debug'
-        run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
+        run: ${{ steps.gradle_cmd.outputs.cmd }} :app:assembleDebug --no-daemon --stacktrace
 
       - name: Package APK & SHA-256 checksum
         id: pkg
