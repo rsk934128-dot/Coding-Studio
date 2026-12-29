@@ -47,8 +47,27 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Set up Android SDK & accept licenses
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=${SDK_ROOT}" >> "${GITHUB_ENV}"
+          echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "${GITHUB_ENV}"
+          if [ -d "${SDK_ROOT}/platform-tools" ]; then
+            echo "${SDK_ROOT}/platform-tools" >> "${GITHUB_PATH}"
+          fi
+
+          # Ensure standard Android SDK license files exist so Gradle never blocks interactively
+          mkdir -p "${SDK_ROOT}/licenses"
+          printf '\n24333f8a63b6825ea9c5514f83c2829b004d1fee\nd56f5187479451eabf01fb78af6dfcb131a6481e\n8933bad161af4178b1185d1a37fbf41ea5269c55\n' >> "${SDK_ROOT}/licenses/android-sdk-license"
+          printf '\n84831b9409646a918e30573bab4c9c91346d8abd\n' >> "${SDK_ROOT}/licenses/android-sdk-preview-license"
+
+          # Also attempt non-interactive sdkmanager --licenses with a hard timeout
+          SDKMGR="$(command -v sdkmanager || ls "${SDK_ROOT}"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | sort -V | tail -n1 || true)"
+          if [ -n "${SDKMGR}" ] && [ -x "${SDKMGR}" ]; then
+            timeout 60 bash -c 'yes 2>/dev/null | "$1" --licenses >/dev/null 2>&1' _ "${SDKMGR}" || true
+          fi
+          echo "Using Android SDK at ${SDK_ROOT}"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
