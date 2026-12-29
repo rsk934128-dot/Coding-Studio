@@ -1,0 +1,165 @@
+{
+  "entities": {
+    "ChatSession": {
+      "title": "ChatSession",
+      "description": "A saved AI Assistant conversation session owned by a user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "title": {
+          "type": "string",
+          "description": "Conversation title (1-120 chars)."
+        },
+        "lastMessagePreview": {
+          "type": "string",
+          "description": "Short preview of the latest message (0-300 chars)."
+        },
+        "messageCount": {
+          "type": "integer",
+          "description": "Number of messages stored in this session."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written with FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written with FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["userId", "title", "lastMessagePreview", "messageCount", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "A single message turn within a ChatSession.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "sessionId": {
+          "type": "string",
+          "description": "Parent ChatSession document ID."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["user", "model"],
+          "description": "Sender role."
+        },
+        "text": {
+          "type": "string",
+          "description": "Markdown text content of the message (1-30000 chars)."
+        },
+        "hasImage": {
+          "type": "boolean",
+          "description": "Whether the user attached an image to this prompt."
+        },
+        "modelName": {
+          "type": "string",
+          "description": "Optional Gemini model identifier used to generate this reply."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written with FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["userId", "sessionId", "role", "text", "hasImage", "createdAt"]
+    },
+    "CodeSnippet": {
+      "title": "CodeSnippet",
+      "description": "A saved reusable code snippet in the user's Coding Studio library.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "title": {
+          "type": "string",
+          "description": "Snippet title (1-120 chars)."
+        },
+        "language": {
+          "type": "string",
+          "description": "Programming language key (1-40 chars)."
+        },
+        "code": {
+          "type": "string",
+          "description": "Source code body (1-30000 chars)."
+        },
+        "description": {
+          "type": "string",
+          "description": "Optional notes describing the snippet (0-500 chars)."
+        },
+        "favorite": {
+          "type": "boolean",
+          "description": "Whether the snippet is pinned as a favorite."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written with FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written with FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["userId", "title", "language", "code", "favorite", "createdAt", "updatedAt"]
+    },
+    "GuideProgress": {
+      "title": "GuideProgress",
+      "description": "Completion progress and personal notes for a step in the AI Assistant build guide.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "stepKey": {
+          "type": "string",
+          "description": "Identifier matching the guide step (1-64 chars)."
+        },
+        "completed": {
+          "type": "boolean",
+          "description": "Whether the user marked this step complete."
+        },
+        "notes": {
+          "type": "string",
+          "description": "Optional personal notes for this build step (0-1000 chars)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written with FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["userId", "stepKey", "completed", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/ChatSession" },
+      "description": "User-owned AI coding chat sessions."
+    },
+    "/users/{userId}/sessions/{sessionId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Ordered message turns belonging to a user's chat session."
+    },
+    "/users/{userId}/snippets/{snippetId}": {
+      "schema": { "$ref": "#/entities/CodeSnippet" },
+      "description": "User-owned code snippet library."
+    },
+    "/users/{userId}/guideProgress/{stepId}": {
+      "schema": { "$ref": "#/entities/GuideProgress" },
+      "description": "User-owned checklist progress for the step-by-step AI Assistant guide."
+    }
+  }
+}

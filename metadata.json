@@ -1,0 +1,6 @@
+{
+  "name": "Coding Studio",
+  "description": "AI Assistant & Coding Studio — স্মার্ট কোডিং অ্যাসিস্ট্যান্ট, স্টেপ-বাই-স্টেপ ডেভেলপমেন্ট গাইড, কোড স্নিপেট লাইব্রেরি ও ক্লাউড-সিঙ্কড চ্যাট হিস্ট্রি।",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

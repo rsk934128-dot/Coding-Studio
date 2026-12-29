@@ -1,0 +1,155 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidChatSession(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.lastMessagePreview is string && data.lastMessagePreview.size() <= 300 &&
+             data.messageCount is int && data.messageCount >= 0 && data.messageCount <= 10000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidChatMessage(data, userId, sessionId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.sessionId is string &&
+             data.sessionId == sessionId &&
+             data.role is string && (data.role == 'user' || data.role == 'model') &&
+             data.text is string && data.text.size() >= 1 && data.text.size() <= 30000 &&
+             data.hasImage is bool &&
+             (!('modelName' in data) || (data.modelName is string && data.modelName.size() <= 80)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidCodeSnippet(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.language is string && data.language.size() >= 1 && data.language.size() <= 40 &&
+             data.code is string && data.code.size() >= 1 && data.code.size() <= 30000 &&
+             (!('description' in data) || (data.description is string && data.description.size() <= 500)) &&
+             data.favorite is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidGuideProgress(data, userId, stepId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.stepKey is string &&
+             data.stepKey == stepId &&
+             data.stepKey.size() >= 1 && data.stepKey.size() <= 64 &&
+             data.completed is bool &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000)) &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // 1. User-owned Chat Sessions
+    match /users/{userId}/sessions/{sessionId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(sessionId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(sessionId) &&
+                       incoming().keys().hasAll(['userId', 'title', 'lastMessagePreview', 'messageCount', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'title', 'lastMessagePreview', 'messageCount', 'createdAt', 'updatedAt']) &&
+                       isValidChatSession(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(sessionId) &&
+                       isValidChatSession(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['title', 'lastMessagePreview', 'messageCount', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(sessionId);
+
+      // 2. Chat Messages subcollection (denormalized userId avoids extra get())
+      match /messages/{messageId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(sessionId) && isValidId(messageId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(sessionId) &&
+                         isValidId(messageId) &&
+                         incoming().keys().hasAll(['userId', 'sessionId', 'role', 'text', 'hasImage', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'sessionId', 'role', 'text', 'hasImage', 'modelName', 'createdAt']) &&
+                         isValidChatMessage(incoming(), userId, sessionId);
+
+        allow update: if false;
+
+        allow delete: if isOwner(userId) && isValidId(sessionId) && isValidId(messageId);
+      }
+    }
+
+    // 3. User-owned Code Snippets
+    match /users/{userId}/snippets/{snippetId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(snippetId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(snippetId) &&
+                       incoming().keys().hasAll(['userId', 'title', 'language', 'code', 'favorite', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'title', 'language', 'code', 'description', 'favorite', 'createdAt', 'updatedAt']) &&
+                       isValidCodeSnippet(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(snippetId) &&
+                       isValidCodeSnippet(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['title', 'language', 'code', 'description', 'favorite', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(snippetId);
+    }
+
+    // 4. User-owned Build Guide Progress
+    match /users/{userId}/guideProgress/{stepId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(stepId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(stepId) &&
+                       incoming().keys().hasAll(['userId', 'stepKey', 'completed', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'stepKey', 'completed', 'notes', 'updatedAt']) &&
+                       isValidGuideProgress(incoming(), userId, stepId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(stepId) &&
+                       isValidGuideProgress(incoming(), userId, stepId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().stepKey == existing().stepKey &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['completed', 'notes', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(stepId);
+    }
+  }
+}

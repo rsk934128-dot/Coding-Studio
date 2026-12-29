@@ -1,0 +1,203 @@
+name: Release Android APK
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag (e.g. v1.0.0). Leave empty for auto tag."
+        required: false
+        type: string
+      build_mode:
+        description: "Build type (auto uses signed release if secrets exist)"
+        required: false
+        type: choice
+        default: auto
+        options:
+          - auto
+          - release
+          - debug
+      prerelease:
+        description: "Mark GitHub Release as pre-release"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-apk-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    name: Build & Publish APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Prepare signing keystores
+        id: signing
+        env:
+          INPUT_BUILD_MODE: ${{ github.event.inputs.build_mode || 'auto' }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+
+          # Restore debug.keystore from repo base64 when missing (keeps Firebase SHA-1 match)
+          if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
+            tr -d '\r\n ' < debug.keystore.base64 | base64 --decode > debug.keystore
+            echo "Restored debug.keystore from debug.keystore.base64"
+          fi
+
+          HAS_RELEASE_SECRETS="false"
+          if [ -n "${ANDROID_KEYSTORE_BASE64}" ] && [ -n "${STORE_PASSWORD}" ] && [ -n "${KEY_PASSWORD}" ]; then
+            HAS_RELEASE_SECRETS="true"
+          fi
+
+          MODE="debug"
+          if [ "${INPUT_BUILD_MODE}" = "release" ]; then
+            if [ "${HAS_RELEASE_SECRETS}" != "true" ]; then
+              echo "::error::Release secrets (ANDROID_KEYSTORE_BASE64, STORE_PASSWORD, KEY_PASSWORD) are required for release mode."
+              exit 1
+            fi
+            MODE="release"
+          elif [ "${INPUT_BUILD_MODE}" = "auto" ] && [ "${HAS_RELEASE_SECRETS}" = "true" ]; then
+            MODE="release"
+          fi
+
+          if [ "${MODE}" = "release" ]; then
+            printf '%s' "${ANDROID_KEYSTORE_BASE64}" | tr -d '\r\n ' | base64 --decode > "${GITHUB_WORKSPACE}/my-upload-key.jks"
+            echo "Prepared release upload keystore."
+          fi
+
+          echo "mode=${MODE}" >> "${GITHUB_OUTPUT}"
+
+      - name: Ensure google-services.json (optional secret override)
+        env:
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [ -n "${GOOGLE_SERVICES_JSON_BASE64}" ]; then
+            printf '%s' "${GOOGLE_SERVICES_JSON_BASE64}" | tr -d '\r\n ' | base64 --decode > app/google-services.json
+            echo "Updated app/google-services.json from GitHub Secret."
+          elif [ ! -f app/google-services.json ]; then
+            echo "::warning::app/google-services.json is missing. Add GOOGLE_SERVICES_JSON_BASE64 secret for Firebase features."
+          fi
+
+      - name: Determine release tag and version name
+        id: meta
+        env:
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          INPUT_TAG: ${{ github.event.inputs.release_tag || '' }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          if [ "${REF_TYPE}" = "tag" ]; then
+            TAG="${REF_NAME}"
+          elif [ -n "${INPUT_TAG}" ]; then
+            TAG="${INPUT_TAG}"
+          else
+            VERSION_NAME="$(grep -oE 'versionName\s*=\s*"[^"]+"' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/' || true)"
+            VERSION_NAME="${VERSION_NAME:-1.0}"
+            TAG="v${VERSION_NAME}.${RUN_NUMBER}"
+          fi
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+          echo "Resolved release tag: ${TAG}"
+
+      - name: Make Gradle wrapper executable
+        run: chmod +x gradlew
+
+      - name: Build signed Release APK
+        if: steps.signing.outputs.mode == 'release'
+        env:
+          KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: ./gradlew :app:assembleRelease --no-daemon --stacktrace
+
+      - name: Build Debug APK
+        if: steps.signing.outputs.mode == 'debug'
+        run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
+
+      - name: Package APK & SHA-256 checksum
+        id: pkg
+        env:
+          MODE: ${{ steps.signing.outputs.mode }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          if [ "${MODE}" = "release" ]; then
+            SRC_APK="app/build/outputs/apk/release/app-release.apk"
+          else
+            SRC_APK="app/build/outputs/apk/debug/app-debug.apk"
+          fi
+
+          if [ ! -f "${SRC_APK}" ]; then
+            echo "::error::Expected APK not found at ${SRC_APK}"
+            exit 1
+          fi
+
+          SAFE_TAG="$(printf '%s' "${TAG}" | tr -cd 'A-Za-z0-9._-')"
+          OUT_APK="dist/CodingStudio-${SAFE_TAG}-${MODE}.apk"
+          cp "${SRC_APK}" "${OUT_APK}"
+          (cd dist && sha256sum "$(basename "${OUT_APK}")" > "$(basename "${OUT_APK}").sha256")
+
+          echo "apk_path=${OUT_APK}" >> "${GITHUB_OUTPUT}"
+          echo "apk_name=$(basename "${OUT_APK}")" >> "${GITHUB_OUTPUT}"
+          echo "checksum_path=${OUT_APK}.sha256" >> "${GITHUB_OUTPUT}"
+          ls -lh dist/
+
+      - name: Upload APK as workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.pkg.outputs.apk_name }}
+          path: dist/*
+          retention-days: 30
+
+      - name: Create or update GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: "Coding Studio ${{ steps.meta.outputs.tag }} (${{ steps.signing.outputs.mode }})"
+          prerelease: ${{ github.event.inputs.prerelease == 'true' }}
+          generate_release_notes: true
+          make_latest: ${{ github.event.inputs.prerelease != 'true' }}
+          body: |
+            ### Coding Studio — Android APK (${{ steps.signing.outputs.mode }})
+
+            - **File:** `${{ steps.pkg.outputs.apk_name }}`
+            - **Checksum:** `${{ steps.pkg.outputs.apk_name }}.sha256`
+            - **Stack:** Kotlin • Jetpack Compose • Material 3 • Firebase AI Logic & Firestore
+
+            > ফোনে ইনস্টল করতে নিচের **Assets** সেকশন থেকে `.apk` ফাইলটি ডাউনলোড করুন।
+          files: |
+            ${{ steps.pkg.outputs.apk_path }}
+            ${{ steps.pkg.outputs.checksum_path }}
+
+      - name: Clean up temporary keystores
+        if: always()
+        run: |
+          rm -f "${GITHUB_WORKSPACE}/my-upload-key.jks"
+          rm -f "${GITHUB_WORKSPACE}/debug.keystore"
