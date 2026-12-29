@@ -181,7 +181,8 @@ GitHub → **Settings → Secrets and variables → Actions → New repository s
 | `ANDROID_KEYSTORE_BASE64` | আপনার আপলোড কীস্টোর (`alias: upload`) ফাইলের Base64 টেক্সট (`base64 -w0 my-upload-key.jks`) |
 | `STORE_PASSWORD` | কীস্টোরের পাসওয়ার্ড |
 | `KEY_PASSWORD` | কী (`upload` alias)-এর পাসওয়ার্ড |
-| `GOOGLE_SERVICES_JSON_BASE64` | *(ঐচ্ছিক)* `app/google-services.json` রিপোতে না রাখলে তার Base64 টেক্সট |
+| `GOOGLE_SERVICES_JSON` | **প্রয়োজনীয় (যদি রিপোতে না থাকে):** `app/google-services.json` ফাইলের পুরো JSON লেখাটি সরাসরি পেস্ট করুন |
+| `GOOGLE_SERVICES_JSON_BASE64` | *(বিকল্প)* `app/google-services.json` ফাইলের Base64 টেক্সট |
 
 ---
 
